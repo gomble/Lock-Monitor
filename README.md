@@ -9,11 +9,13 @@
 A small Windows tray tool for multi-monitor setups. Pick a screen and its edge becomes a wall.<br>
 Hold <kbd>Ctrl</kbd> to cross over, stay as long as you like, leave whenever you want.
 
+[![Latest release](https://img.shields.io/github/v/release/gomble/Lock-Monitor?style=flat-square&label=release)](https://github.com/gomble/Lock-Monitor/releases/latest)
 ![Windows 10 | 11](https://img.shields.io/badge/Windows-10%20%7C%2011-0078D4?style=flat-square)
 ![.NET Framework 4.8](https://img.shields.io/badge/.NET%20Framework-4.8-512BD4?style=flat-square)
 ![No installer](https://img.shields.io/badge/installer-none-2EA44F?style=flat-square)
-![Single exe, about 40 KB](https://img.shields.io/badge/exe-~40%20KB-6E7781?style=flat-square)
+![Single exe, about 35 KB](https://img.shields.io/badge/exe-~35%20KB-6E7781?style=flat-square)
 
+[Download](https://github.com/gomble/Lock-Monitor/releases/latest) ·
 [How it works](#how-it-works) ·
 [Getting started](#getting-started) ·
 [Usage](#usage) ·
@@ -61,9 +63,20 @@ The key is only read, never captured: <kbd>Ctrl</kbd> keeps working normally in 
 
 - Windows 10 (1903 or later) or Windows 11
 - .NET Framework 4.8, already included in those Windows versions
-- To build: the [.NET SDK](https://dotnet.microsoft.com/download) 8 or newer, or Visual Studio 2022
 
-### Build
+### Download
+
+Get the zip from the **[latest release](https://github.com/gomble/Lock-Monitor/releases/latest)** and extract it to a
+fixed local folder, for example `%LOCALAPPDATA%\Programs\LockMonitor`. No installation needed.
+
+> [!NOTE]
+> The exe is not code-signed. Windows SmartScreen may show *Windows protected your PC*: click **More info**,
+> then **Run anyway**. If Windows blocks the downloaded zip, right-click it, open **Properties** and tick
+> **Unblock** before extracting.
+
+### Build from source
+
+You need the [.NET SDK](https://dotnet.microsoft.com/download) 8 or newer, or Visual Studio 2022.
 
 ```powershell
 git clone https://github.com/gomble/Lock-Monitor.git
