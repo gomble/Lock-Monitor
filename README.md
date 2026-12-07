@@ -147,7 +147,7 @@ _Hauptbildschirm_ marks the primary display. Errors, if any, are written to `%AP
 ## Under the hood
 
 ```mermaid
-flowchart LR
+flowchart TD
     A(["Mouse moves"]) --> B{"Lands on a<br/>locked monitor?"}
     B -- no --> OK(["Move"])
     B -- yes --> C{"Already allowed<br/>on that monitor?"}
