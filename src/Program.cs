@@ -41,11 +41,17 @@ namespace LockMonitor
         {
             Native.AttachConsole(Native.ATTACH_PARENT_PROCESS);
             Console.WriteLine();
+            var targets = DisplayConfig.GetTargets();
             foreach (var m in MonitorEnumerator.Enumerate())
             {
                 var b = m.Bounds;
-                Console.WriteLine($"{m.Number}: {m.DeviceName}  X={b.Left} Y={b.Top}  {b.Width}x{b.Height}  DPI={m.Dpi}{(m.Primary ? "  (Hauptbildschirm)" : "")}");
+                Console.WriteLine($"{m.Number}: {m.Name}  {m.DeviceName}  X={b.Left} Y={b.Top}  {b.Width}x{b.Height}  DPI={m.Dpi}{(m.Primary ? "  (Hauptbildschirm)" : "")}");
                 Console.WriteLine($"   Key: {m.Key}");
+            }
+            foreach (var t in targets.Where(t => !t.Active))
+            {
+                Console.WriteLine($"-: {t.Name}  (ausgeschaltet)");
+                Console.WriteLine($"   Key: {t.Key}");
             }
             return 0;
         }

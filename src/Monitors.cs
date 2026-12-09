@@ -17,6 +17,8 @@ namespace LockMonitor
         public string Key;
         /// <summary>PnP-Hersteller-/Modellcode, z.B. DEL41A8 (falls ermittelbar).</summary>
         public string Model;
+        /// <summary>Anzeigename aus den EDID-Daten, z.B. „DELL U2723QE“ (falls ermittelbar).</summary>
+        public string Name;
         public RECT Bounds;
         public bool Primary;
         public int Dpi = 96;
@@ -25,8 +27,7 @@ namespace LockMonitor
 
         public string Describe()
         {
-            var parts = new List<string> { ShortName };
-            if (!string.IsNullOrEmpty(Model)) parts.Add(Model);
+            var parts = new List<string> { Name ?? Model ?? ShortName };
             parts.Add($"{Bounds.Width}×{Bounds.Height}");
             if (Primary) parts.Add("Hauptbildschirm");
             return string.Join(" · ", parts);
@@ -60,8 +61,13 @@ namespace LockMonitor
             GC.KeepAlive(callback);
 
             var sorted = list.OrderBy(m => m.Bounds.Left).ThenBy(m => m.Bounds.Top).ToArray();
+            var targets = DisplayConfig.GetTargets();
             for (int i = 0; i < sorted.Length; i++)
+            {
                 sorted[i].Number = i + 1;
+                sorted[i].Name = targets.FirstOrDefault(t =>
+                    string.Equals(t.Key, sorted[i].Key, StringComparison.OrdinalIgnoreCase))?.Name;
+            }
             return sorted;
         }
 

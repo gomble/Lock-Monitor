@@ -13,6 +13,9 @@ namespace LockMonitor
     {
         public HoldKey HoldKey = HoldKey.Default;
         public readonly HashSet<string> LockedKeys = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        public bool RestoreWindows = true;
+        /// <summary>Von Lock Monitor ausgeschaltete Monitore mit ihrer letzten Lage.</summary>
+        public readonly Dictionary<string, OffEntry> OffMonitors = new Dictionary<string, OffEntry>(StringComparer.OrdinalIgnoreCase);
 
         public bool IsNew { get; private set; }
 
@@ -49,6 +52,13 @@ namespace LockMonitor
                         case "locked":
                             if (value.Length > 0) s.LockedKeys.Add(value);
                             break;
+                        case "restore_windows":
+                            s.RestoreWindows = !(value == "0" || value.Equals("false", StringComparison.OrdinalIgnoreCase));
+                            break;
+                        case "off":
+                            var off = ParseOff(value);
+                            if (off != null) s.OffMonitors[off.Key] = off;
+                            break;
                     }
                 }
             }
@@ -71,6 +81,14 @@ namespace LockMonitor
                 sb.AppendLine("# Gesperrte Monitore (Geräte-Pfad, siehe LockMonitor.exe --list)");
                 foreach (var k in LockedKeys)
                     sb.AppendLine("locked=" + k);
+                sb.AppendLine("# Fenster zurückholen, wenn ein Monitor wiederkommt: 1 = ja, 0 = nein");
+                sb.AppendLine("restore_windows=" + (RestoreWindows ? "1" : "0"));
+                if (OffMonitors.Count > 0)
+                    sb.AppendLine("# Von Lock Monitor ausgeschaltete Monitore: X,Y,Breite,Höhe,Hz-Zähler,Hz-Nenner,"
+                                  + "Drehung,Skalierung,Zeilenfolge,Geräte-Pfad");
+                foreach (var e in OffMonitors.Values)
+                    sb.AppendLine($"off={e.X},{e.Y},{e.Width},{e.Height},{e.RefreshNumerator},{e.RefreshDenominator},"
+                                  + $"{e.Rotation},{e.Scaling},{e.ScanLineOrdering},{e.Key}");
 
                 var tmp = FilePath + ".tmp";
                 File.WriteAllText(tmp, sb.ToString(), new UTF8Encoding(false));
@@ -84,6 +102,29 @@ namespace LockMonitor
             {
                 Log.Error(ex);
             }
+        }
+
+        private static OffEntry ParseOff(string value)
+        {
+            // der Geräte-Pfad enthält keine Kommas und steht am Ende
+            var parts = value.Split(new[] { ',' }, 10);
+            if (parts.Length != 10 || parts[9].Trim().Length == 0) return null;
+            var n = new long[9];
+            for (int i = 0; i < 9; i++)
+                if (!long.TryParse(parts[i], out n[i])) return null;
+            return new OffEntry
+            {
+                Key = parts[9].Trim(),
+                X = (int)n[0],
+                Y = (int)n[1],
+                Width = (int)n[2],
+                Height = (int)n[3],
+                RefreshNumerator = (uint)n[4],
+                RefreshDenominator = (uint)n[5],
+                Rotation = (uint)n[6],
+                Scaling = (uint)n[7],
+                ScanLineOrdering = (uint)n[8],
+            };
         }
     }
 
@@ -161,6 +202,14 @@ namespace LockMonitor
         public static void Error(Exception ex) => Write("FEHLER " + ex);
 
         public static void Info(string message) => Write("INFO   " + message);
+
+        /// <summary>Ausführliches Protokoll, nur mit Umgebungsvariable LOCKMONITOR_DEBUG=1.</summary>
+        public static readonly bool DebugEnabled = Environment.GetEnvironmentVariable("LOCKMONITOR_DEBUG") == "1";
+
+        public static void Debug(Func<string> message)
+        {
+            if (DebugEnabled) Write("DEBUG  " + message());
+        }
 
         private static void Write(string text)
         {

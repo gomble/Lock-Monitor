@@ -10,6 +10,7 @@ namespace LockMonitor
     {
         private readonly Settings _settings;
         private readonly CursorGuard _guard = new CursorGuard();
+        private readonly WindowKeeper _keeper;
         private readonly NotifyIcon _tray;
         private readonly ContextMenuStrip _menu;
         private readonly Font _boldFont;
@@ -58,6 +59,7 @@ namespace LockMonitor
                 RefreshMonitors();
             };
 
+            _keeper = new WindowKeeper(_settings.RestoreWindows);
             _window = new MessageWindow(this);
             _monitors = MonitorEnumerator.Enumerate();
             BuildMenu();
@@ -94,10 +96,66 @@ namespace LockMonitor
 
         public void OnDisplayChanged()
         {
+            _keeper.DisplayChanging();
             // sofort übernehmen und kurz danach noch einmal – Windows meldet Änderungen oft in mehreren Schritten
             RefreshMonitors();
             _displayTimer.Stop();
             _displayTimer.Start();
+        }
+
+        public void OnPowerBroadcast(int eventType)
+        {
+            if (eventType == Native.PBT_APMSUSPEND)
+                _keeper.Suspending();
+            else if (eventType == Native.PBT_APMRESUMEAUTOMATIC || eventType == Native.PBT_APMRESUMESUSPEND)
+                OnDisplayChanged();
+        }
+
+        private void TogglePower(DisplayTarget target)
+        {
+            string error;
+            if (target.Active)
+            {
+                if (target.Primary)
+                {
+                    Balloon("Nicht möglich", "Der Hauptbildschirm kann nicht ausgeschaltet werden. Zuerst in den "
+                        + "Windows-Anzeigeeinstellungen einen anderen Monitor zum Hauptbildschirm machen.", ToolTipIcon.Warning);
+                    return;
+                }
+                _keeper.DisplayChanging();
+                if (DisplayConfig.TurnOff(target.Key, true, out var entry, out error))
+                {
+                    _settings.OffMonitors[target.Key] = entry;
+                    _settings.Save();
+                    Log.Info($"Monitor ausgeschaltet: {target.Name} ({entry.X},{entry.Y} {entry.Width}x{entry.Height})");
+                }
+            }
+            else
+            {
+                _settings.OffMonitors.TryGetValue(target.Key, out var saved);
+                _keeper.DisplayChanging();
+                if (DisplayConfig.TurnOn(target.Key, saved, true, out error))
+                {
+                    _settings.OffMonitors.Remove(target.Key);
+                    _settings.Save();
+                    Log.Info($"Monitor eingeschaltet: {target.Name}");
+                }
+            }
+
+            if (error != null)
+            {
+                Log.Info($"Monitor {(target.Active ? "aus" : "ein")}schalten fehlgeschlagen: {target.Name}: {error}");
+                Balloon(target.Name + (target.Active ? " ausschalten" : " einschalten") + " nicht möglich", error,
+                    ToolTipIcon.Warning);
+            }
+            OnDisplayChanged();
+        }
+
+        private void ToggleRestoreWindows()
+        {
+            _settings.RestoreWindows = !_settings.RestoreWindows;
+            _keeper.Enabled = _settings.RestoreWindows;
+            _settings.Save();
         }
 
         private void ToggleEnabled()
@@ -193,6 +251,12 @@ namespace LockMonitor
             }
             _menu.Items.Add(new ToolStripMenuItem("Monitore identifizieren", null, (s, e) => Identify()));
             _menu.Items.Add(new ToolStripSeparator());
+            _menu.Items.Add(BuildPowerMenu());
+            _menu.Items.Add(new ToolStripMenuItem("Fenster auf ihren Monitor zurückholen", null, (s, e) => ToggleRestoreWindows())
+            {
+                Checked = _settings.RestoreWindows,
+            });
+            _menu.Items.Add(new ToolStripSeparator());
 
             var holdMenu = new ToolStripMenuItem("Zum Wechseln gedrückt halten");
             foreach (var option in HoldKey.All)
@@ -210,6 +274,38 @@ namespace LockMonitor
             });
             _menu.Items.Add(new ToolStripSeparator());
             _menu.Items.Add(new ToolStripMenuItem("Beenden", null, (s, e) => ExitThread()));
+        }
+
+        /// <summary>Untermenü „Monitore ein/aus“: Haken = eingeschaltet.</summary>
+        private ToolStripMenuItem BuildPowerMenu()
+        {
+            var menu = new ToolStripMenuItem("Monitore ein-/ausschalten");
+            var targets = DisplayConfig.GetTargets();
+            int activeCount = targets.Count(t => t.Active);
+
+            foreach (var monitor in _monitors)
+            {
+                var m = monitor;
+                var t = targets.FirstOrDefault(x => x.Active && string.Equals(x.Key, m.Key, StringComparison.OrdinalIgnoreCase));
+                menu.DropDownItems.Add(new ToolStripMenuItem($"{m.Number}   {m.Describe()}", null, (s, e) => TogglePower(t))
+                {
+                    Checked = true,
+                    Enabled = t != null && activeCount > 1,
+                });
+            }
+            foreach (var target in targets.Where(x => !x.Active))
+            {
+                var t = target;
+                menu.DropDownItems.Add(new ToolStripMenuItem($"      {t.Name} · aus", null, (s, e) => TogglePower(t)));
+            }
+            // von Lock Monitor ausgeschaltet, aber gerade nicht erkannt (z.B. im Standby vom Anschluss verschwunden)
+            foreach (var off in _settings.OffMonitors.Values)
+            {
+                if (targets.Any(x => string.Equals(x.Key, off.Key, StringComparison.OrdinalIgnoreCase))) continue;
+                menu.DropDownItems.Add(new ToolStripMenuItem(
+                    $"      {DisplayConfig.ModelFromKey(off.Key) ?? "Monitor"} · aus, nicht erkannt") { Enabled = false });
+            }
+            return menu;
         }
 
         private void Identify()
@@ -242,6 +338,7 @@ namespace LockMonitor
             if (disposing)
             {
                 _guard.Dispose();
+                _keeper.Dispose();
                 _tray.Visible = false;
                 _tray.Dispose();
                 _window.Dispose();
@@ -272,6 +369,8 @@ namespace LockMonitor
                 {
                     if (m.Msg == Native.WM_DISPLAYCHANGE)
                         _app.OnDisplayChanged();
+                    else if (m.Msg == Native.WM_POWERBROADCAST)
+                        _app.OnPowerBroadcast(m.WParam.ToInt32());
                 }
                 catch (Exception ex)
                 {
