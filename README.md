@@ -14,7 +14,7 @@ It also switches monitors off without pulling the cable, and puts your windows b
 ![Windows 10 | 11](https://img.shields.io/badge/Windows-10%20%7C%2011-0078D4?style=flat-square)
 ![.NET Framework 4.8](https://img.shields.io/badge/.NET%20Framework-4.8-512BD4?style=flat-square)
 ![No installer](https://img.shields.io/badge/installer-none-2EA44F?style=flat-square)
-![Single exe, about 60 KB](https://img.shields.io/badge/exe-~60%20KB-6E7781?style=flat-square)
+![Single exe, about 80 KB](https://img.shields.io/badge/exe-~80%20KB-6E7781?style=flat-square)
 
 [Download](https://github.com/gomble/Lock-Monitor/releases/latest) ·
 [How it works](#how-it-works) ·
@@ -51,6 +51,7 @@ accident.
 - **Windows return to their monitor.** When a monitor comes back (redocking the laptop, switching a screen back on, a
   monitor waking up from standby), the windows Windows pushed off it go back to where they were, maximized ones
   included. Windows on the other monitors stay where they are.
+- **One-click updates.** Lock Monitor checks GitHub for new releases once a day and updates itself from the tray menu.
 - **Lightweight.** One small exe, no installer, no service. It runs on .NET Framework 4.8, which ships with Windows.
 
 ## How it works
@@ -128,6 +129,7 @@ The result is `bin\Release\net48\LockMonitor.exe` (plus `LockMonitor.exe.config`
 | **Fenster auf ihren Monitor zurückholen** | Bring windows back to their monitor (on by default). |
 | **Zum Wechseln gedrückt halten** | Hold to cross. Choose the key: **Strg** (Ctrl, default), **Strg rechts** (right Ctrl), **Umschalt** (Shift) or **Strg + Umschalt** (Ctrl + Shift). |
 | **Mit Windows starten** | Start with Windows |
+| **Nach Updates suchen** | Check for updates. Reads **Update auf … installieren** (install update …) when a new version is available. |
 | **Beenden** | Exit |
 
 Only modifier keys can be chosen, on purpose: a held letter would type into the active window, releasing
@@ -154,6 +156,20 @@ Windows minimized on disconnect are opened again. The window you are working in 
 Windows 11 has a similar option, *Remember window locations based on monitor connection*. Both can stay on: Lock
 Monitor only moves windows that are still on the wrong monitor once Windows is done.
 
+### Updating
+
+Click **Nach Updates suchen**. If a newer release exists, Lock Monitor shows its version and asks before doing
+anything. It then downloads the new `LockMonitor.exe` from the GitHub release, checks it, swaps it in and restarts,
+which takes about two seconds. Settings and autostart stay as they are.
+
+A minute after starting, and then once a day, Lock Monitor looks for a new release by itself. It only tells you about it
+(a notification and the menu entry **Update auf … installieren**) and never installs without your click. This is an
+anonymous HTTPS request to `api.github.com`. Set `update_check=0` in the settings to turn it off; the menu entry keeps
+working.
+
+> [!NOTE]
+> Versions before 1.2.0 have no updater. Install 1.2.0 by hand once; later versions are one click.
+
 ## Configuration
 
 Everything is configured from the tray menu and saved automatically to `%APPDATA%\LockMonitor\settings.ini`.
@@ -164,12 +180,14 @@ The file is plain text if you prefer to edit it:
 | `hold_key` | `Ctrl`, `RCtrl`, `Shift`, `CtrlShift` | Key to hold to move onto a locked monitor |
 | `locked` | device path | One line per locked monitor |
 | `restore_windows` | `1`, `0` | Bring windows back to their monitor |
+| `update_check` | `1`, `0` | Look for a new release once a day |
 | `off` | written by Lock Monitor | Position, resolution, refresh rate, rotation and scaling of a monitor switched off from the menu, so it comes back the same way |
 
 ```ini
 hold_key=Ctrl
 locked=\\?\DISPLAY#ABC1234#5&1a2b3c4d&0&UID4352#{e6f07b5f-ee97-4a90-b076-33f57bf4eaa7}
 restore_windows=1
+update_check=1
 ```
 
 Lines starting with `#` are comments.
@@ -228,6 +246,11 @@ flowchart TD
   a snapshot never contains the positions Windows produced while rearranging. A window is moved back only if its
   monitor has just returned, or if it was on that monitor right before the change and Windows pushed it away. All moves
   are sent asynchronously and without activation, and windows of hung programs are skipped.
+- **Updates.** The new exe is downloaded next to the running one and must match the SHA-256 digest GitHub publishes for
+  the release asset, the expected size, and the assembly name and version of the release. Only then is the running exe
+  renamed to `.old` (Windows allows that for a running program) and the new one moved into its place, with rollback if
+  that fails. The new process waits for the old one to exit and removes `.old`. The digest proves the download is
+  intact; it comes from the same GitHub release, so it doesn't replace a code signature.
 
 <details>
 <summary><b>Project structure</b></summary>
@@ -239,6 +262,7 @@ src/
 ├── CursorGuard.cs   Mouse hook, polling safety net, entitlement
 ├── DisplayConfig.cs Switching monitors off and on (display configuration API)
 ├── WindowKeeper.cs  Window snapshots and moving windows back to their monitor
+├── Updater.cs       Update check and self-update from GitHub releases
 ├── Monitors.cs      Monitor enumeration and geometry (pure arithmetic)
 ├── Settings.cs      settings.ini, hold keys, autostart, log
 ├── Ui.cs            Tray icons (drawn at runtime), identify overlay
@@ -266,3 +290,6 @@ app.manifest         Per-monitor DPI awareness (v2)
   across a restart of Lock Monitor or Windows.
 - **Elevated windows can't be moved back.** Windows doesn't let a normal program move windows of programs running as
   administrator.
+- **Updates need write access to Lock Monitor's folder.** In a protected folder such as `C:\Program Files`, the updater
+  offers to open the release page instead. Keep the exe in a folder of your own, for example
+  `%LOCALAPPDATA%\Programs\LockMonitor`.

@@ -1,5 +1,7 @@
 using System;
+using System.Diagnostics;
 using System.Drawing;
+using System.IO;
 using System.Linq;
 using System.Windows.Forms;
 
@@ -20,10 +22,16 @@ namespace LockMonitor
         private readonly Icon _iconOff;
         private readonly Icon _iconIdle;
 
+        private readonly Timer _updateTimer;
+
         private MonitorDesc[] _monitors = new MonitorDesc[0];
         private bool _enabled = true; // Hauptschalter „Sperre aktiv“
+        private UpdateInfo _update;          // gefundene neuere Version
+        private Version _updateAnnounced;    // dafür schon eine Benachrichtigung gezeigt
+        private bool _updateBusy;
+        private Action _balloonClick;
 
-        public TrayApp()
+        public TrayApp(bool justUpdated = false)
         {
             _settings = Settings.Load();
 
@@ -51,6 +59,13 @@ namespace LockMonitor
             {
                 if (e.Button == MouseButtons.Left) ToggleEnabled();
             };
+            _tray.BalloonTipClicked += (s, e) =>
+            {
+                var action = _balloonClick;
+                _balloonClick = null;
+                action?.Invoke();
+            };
+            _tray.BalloonTipClosed += (s, e) => _balloonClick = null;
 
             _displayTimer = new Timer { Interval = 800 };
             _displayTimer.Tick += (s, e) =>
@@ -66,7 +81,22 @@ namespace LockMonitor
             _guard.Start();
             ApplyLayout();
 
-            if (_settings.IsNew)
+            // einmal kurz nach dem Start, danach täglich nachsehen; installiert wird erst nach Klick
+            _updateTimer = new Timer { Interval = 60 * 1000 };
+            _updateTimer.Tick += (s, e) =>
+            {
+                _updateTimer.Interval = 24 * 60 * 60 * 1000;
+                CheckForUpdateQuietly();
+            };
+            if (_settings.UpdateCheck) _updateTimer.Start();
+            Updater.CleanupLeftovers(justUpdated);
+
+            if (justUpdated)
+            {
+                Log.Info("Aktualisiert auf Version " + Updater.Current.ToString(3));
+                Balloon("Lock Monitor aktualisiert", "Version " + Updater.Current.ToString(3) + " läuft.");
+            }
+            else if (_settings.IsNew)
                 Balloon("Lock Monitor läuft",
                     "Rechtsklick auf das Symbol und den Monitor anhaken, der gesperrt werden soll. Zum Wechseln dann "
                     + _settings.HoldKey.Label + " gedrückt halten.");
@@ -151,6 +181,146 @@ namespace LockMonitor
             OnDisplayChanged();
         }
 
+        // ---------------------------------------------------------------- Update
+
+        /// <summary>Hintergrund-Prüfung: nur Hinweis, Fehler bleiben still.</summary>
+        private async void CheckForUpdateQuietly()
+        {
+            if (_updateBusy) return;
+            try
+            {
+                var info = await Updater.FindNewerAsync();
+                _update = info;
+                if (info != null && info.Version != _updateAnnounced)
+                {
+                    _updateAnnounced = info.Version;
+                    Balloon("Update verfügbar", $"Lock Monitor {info.Version.ToString(3)} ist da. Zum Installieren hier klicken.",
+                        ToolTipIcon.Info, CheckForUpdate);
+                }
+            }
+            catch (Exception ex)
+            {
+                Log.Info("Update-Prüfung fehlgeschlagen: " + ex.Message);
+            }
+        }
+
+        /// <summary>Menü „Nach Updates suchen“: suchen, nachfragen, installieren, neu starten.</summary>
+        private async void CheckForUpdate()
+        {
+            if (_updateBusy) return;
+            _updateBusy = true;
+            try
+            {
+                UpdateInfo info;
+                try
+                {
+                    info = await Updater.FindNewerAsync();
+                }
+                catch (Exception ex)
+                {
+                    Log.Info("Update-Suche fehlgeschlagen: " + ex.Message);
+                    Dialog("Die Suche nach Updates ist fehlgeschlagen.\n\n" + UserMessage(ex), MessageBoxButtons.OK,
+                        MessageBoxIcon.Warning);
+                    return;
+                }
+
+                _update = info;
+                string current = Updater.Current.ToString(3);
+                if (info == null)
+                {
+                    Dialog($"Lock Monitor ist aktuell (Version {current}).", MessageBoxButtons.OK, MessageBoxIcon.Information);
+                    return;
+                }
+
+                string text = $"Lock Monitor {info.Version.ToString(3)} ist verfügbar (installiert: {current}).\n\n"
+                              + (info.Summary.Length > 0 ? info.Summary + "\n\n" : "")
+                              + "Jetzt aktualisieren? Lock Monitor startet dafür kurz neu.";
+                if (Dialog(text, MessageBoxButtons.YesNo, MessageBoxIcon.Question) != DialogResult.Yes) return;
+
+                try
+                {
+                    await Updater.InstallAsync(info);
+                }
+                catch (Exception ex)
+                {
+                    Log.Info("Update fehlgeschlagen: " + ex.Message);
+                    if (ex is UpdateException ue && ue.NoWriteAccess)
+                    {
+                        if (Dialog(ue.Message + "\n\nDie neue Version lässt sich von der Release-Seite herunterladen. Jetzt öffnen?",
+                                MessageBoxButtons.YesNo, MessageBoxIcon.Warning) == DialogResult.Yes)
+                            Process.Start(Updater.ReleasesPage);
+                    }
+                    else
+                    {
+                        Dialog("Das Update ist fehlgeschlagen. Die bisherige Version läuft weiter.\n\n" + UserMessage(ex),
+                            MessageBoxButtons.OK, MessageBoxIcon.Warning);
+                    }
+                    return;
+                }
+
+                RestartAfterUpdate(info);
+            }
+            finally
+            {
+                _updateBusy = false;
+            }
+        }
+
+        private void RestartAfterUpdate(UpdateInfo info)
+        {
+            Log.Info($"Update auf {info.Version.ToString(3)} installiert, starte neu");
+            string exe = Updater.ExePath;
+            // die neue Version darf erst starten, wenn die Sperre gegen Doppelstart frei ist
+            Program.ReleaseSingleInstance();
+            try
+            {
+                Process.Start(new ProcessStartInfo(exe, "--after-update " + Process.GetCurrentProcess().Id)
+                {
+                    UseShellExecute = false,
+                    WorkingDirectory = Path.GetDirectoryName(exe),
+                });
+            }
+            catch (Exception ex)
+            {
+                Log.Error(ex);
+                try
+                {
+                    Updater.Revert();
+                }
+                catch (Exception revertError)
+                {
+                    Log.Error(revertError);
+                }
+                Program.AcquireSingleInstance(wait: false);
+                Dialog("Die neue Version konnte nicht gestartet werden. Die bisherige Version läuft weiter.\n\n" + ex.Message,
+                    MessageBoxButtons.OK, MessageBoxIcon.Warning);
+                return;
+            }
+            ExitThread();
+        }
+
+        private static string UserMessage(Exception ex) =>
+            ex is UpdateException ? ex.Message : ex.GetType().Name + ": " + ex.Message;
+
+        /// <summary>Meldung im Vordergrund – Lock Monitor hat kein eigenes Fenster, das sie tragen könnte.</summary>
+        private static DialogResult Dialog(string text, MessageBoxButtons buttons, MessageBoxIcon icon)
+        {
+            using (var owner = new Form
+            {
+                TopMost = true,
+                ShowInTaskbar = false,
+                FormBorderStyle = FormBorderStyle.None,
+                StartPosition = FormStartPosition.CenterScreen,
+                Size = new Size(1, 1),
+                Opacity = 0,
+            })
+            {
+                owner.Show();
+                owner.Activate();
+                return MessageBox.Show(owner, text, "Lock Monitor", buttons, icon);
+            }
+        }
+
         private void ToggleRestoreWindows()
         {
             _settings.RestoreWindows = !_settings.RestoreWindows;
@@ -232,7 +402,7 @@ namespace LockMonitor
             _menu.Items.Clear();
             foreach (var item in old) item.Dispose();
 
-            _menu.Items.Add(new ToolStripMenuItem("Lock Monitor") { Enabled = false, Font = _boldFont });
+            _menu.Items.Add(new ToolStripMenuItem("Lock Monitor " + Updater.Current.ToString(3)) { Enabled = false, Font = _boldFont });
             _menu.Items.Add(new ToolStripMenuItem("Sperre aktiv", null, (s, e) => ToggleEnabled())
             {
                 Checked = _enabled,
@@ -272,6 +442,11 @@ namespace LockMonitor
             {
                 Checked = Autostart.IsEnabled,
             });
+            var updateItem = _update != null
+                ? new ToolStripMenuItem($"Update auf {_update.Version.ToString(3)} installieren") { Font = _boldFont }
+                : new ToolStripMenuItem("Nach Updates suchen");
+            updateItem.Click += (s, e) => CheckForUpdate();
+            _menu.Items.Add(updateItem);
             _menu.Items.Add(new ToolStripSeparator());
             _menu.Items.Add(new ToolStripMenuItem("Beenden", null, (s, e) => ExitThread()));
         }
@@ -328,8 +503,9 @@ namespace LockMonitor
             }
         }
 
-        private void Balloon(string title, string text, ToolTipIcon icon = ToolTipIcon.Info)
+        private void Balloon(string title, string text, ToolTipIcon icon = ToolTipIcon.Info, Action onClick = null)
         {
+            _balloonClick = onClick;
             _tray.ShowBalloonTip(4000, title, text, icon);
         }
 
@@ -345,6 +521,7 @@ namespace LockMonitor
                 _menu.Dispose();
                 _boldFont.Dispose();
                 _displayTimer.Dispose();
+                _updateTimer.Dispose();
                 TrayIcons.Destroy(_iconLocked);
                 TrayIcons.Destroy(_iconOff);
                 TrayIcons.Destroy(_iconIdle);

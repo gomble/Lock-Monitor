@@ -14,6 +14,8 @@ namespace LockMonitor
         public HoldKey HoldKey = HoldKey.Default;
         public readonly HashSet<string> LockedKeys = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
         public bool RestoreWindows = true;
+        /// <summary>Einmal am Tag auf GitHub nach einer neuen Version sehen (nur Hinweis, installiert wird erst nach Klick).</summary>
+        public bool UpdateCheck = true;
         /// <summary>Von Lock Monitor ausgeschaltete Monitore mit ihrer letzten Lage.</summary>
         public readonly Dictionary<string, OffEntry> OffMonitors = new Dictionary<string, OffEntry>(StringComparer.OrdinalIgnoreCase);
 
@@ -53,7 +55,10 @@ namespace LockMonitor
                             if (value.Length > 0) s.LockedKeys.Add(value);
                             break;
                         case "restore_windows":
-                            s.RestoreWindows = !(value == "0" || value.Equals("false", StringComparison.OrdinalIgnoreCase));
+                            s.RestoreWindows = !IsOff(value);
+                            break;
+                        case "update_check":
+                            s.UpdateCheck = !IsOff(value);
                             break;
                         case "off":
                             var off = ParseOff(value);
@@ -83,6 +88,8 @@ namespace LockMonitor
                     sb.AppendLine("locked=" + k);
                 sb.AppendLine("# Fenster zurückholen, wenn ein Monitor wiederkommt: 1 = ja, 0 = nein");
                 sb.AppendLine("restore_windows=" + (RestoreWindows ? "1" : "0"));
+                sb.AppendLine("# Einmal am Tag auf GitHub nach Updates sehen: 1 = ja, 0 = nein");
+                sb.AppendLine("update_check=" + (UpdateCheck ? "1" : "0"));
                 if (OffMonitors.Count > 0)
                     sb.AppendLine("# Von Lock Monitor ausgeschaltete Monitore: X,Y,Breite,Höhe,Hz-Zähler,Hz-Nenner,"
                                   + "Drehung,Skalierung,Zeilenfolge,Geräte-Pfad");
@@ -103,6 +110,9 @@ namespace LockMonitor
                 Log.Error(ex);
             }
         }
+
+        private static bool IsOff(string value) =>
+            value == "0" || value.Equals("false", StringComparison.OrdinalIgnoreCase);
 
         private static OffEntry ParseOff(string value)
         {
