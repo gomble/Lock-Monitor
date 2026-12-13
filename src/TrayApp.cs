@@ -3,6 +3,7 @@ using System.Diagnostics;
 using System.Drawing;
 using System.IO;
 using System.Linq;
+using System.Threading.Tasks;
 using System.Windows.Forms;
 
 namespace LockMonitor
@@ -237,6 +238,7 @@ namespace LockMonitor
                               + "Jetzt aktualisieren? Lock Monitor startet dafür kurz neu.";
                 if (Dialog(text, MessageBoxButtons.YesNo, MessageBoxIcon.Question) != DialogResult.Yes) return;
 
+                Balloon("Update wird installiert", $"Lock Monitor {info.Version.ToString(3)} wird geladen und startet gleich neu.");
                 try
                 {
                     await Updater.InstallAsync(info);
@@ -258,7 +260,7 @@ namespace LockMonitor
                     return;
                 }
 
-                RestartAfterUpdate(info);
+                await RestartAfterUpdateAsync(info);
             }
             finally
             {
@@ -266,19 +268,23 @@ namespace LockMonitor
             }
         }
 
-        private void RestartAfterUpdate(UpdateInfo info)
+        private async Task RestartAfterUpdateAsync(UpdateInfo info)
         {
             Log.Info($"Update auf {info.Version.ToString(3)} installiert, starte neu");
             string exe = Updater.ExePath;
+            var start = new ProcessStartInfo(exe, "--after-update " + Process.GetCurrentProcess().Id)
+            {
+                UseShellExecute = false,
+                WorkingDirectory = Path.GetDirectoryName(exe),
+            };
             // die neue Version darf erst starten, wenn die Sperre gegen Doppelstart frei ist
+            // (freigeben auf diesem Thread, ihm gehört die Sperre)
             Program.ReleaseSingleInstance();
             try
             {
-                Process.Start(new ProcessStartInfo(exe, "--after-update " + Process.GetCurrentProcess().Id)
-                {
-                    UseShellExecute = false,
-                    WorkingDirectory = Path.GetDirectoryName(exe),
-                });
+                // Windows prüft eine neue exe beim ersten Start, das dauert teils über 10 Sekunden. Nicht auf dem
+                // UI-Thread warten, sonst hängen Tray-Menü und Maus-Hook – und mit ihm der Mauszeiger.
+                await Task.Run(() => Process.Start(start)?.Dispose());
             }
             catch (Exception ex)
             {

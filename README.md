@@ -159,8 +159,9 @@ Monitor only moves windows that are still on the wrong monitor once Windows is d
 ### Updating
 
 Click **Nach Updates suchen**. If a newer release exists, Lock Monitor shows its version and asks before doing
-anything. It then downloads the new `LockMonitor.exe` from the GitHub release, checks it, swaps it in and restarts,
-which takes about two seconds. Settings and autostart stay as they are.
+anything. It then downloads the new `LockMonitor.exe` from the GitHub release, checks it, swaps it in and restarts.
+Settings and autostart stay as they are. The restart usually takes a few seconds. The first start of a new exe can take
+up to about 15 seconds while Windows security checks the file; the old version keeps running until then.
 
 A minute after starting, and then once a day, Lock Monitor looks for a new release by itself. It only tells you about it
 (a notification and the menu entry **Update auf … installieren**) and never installs without your click. This is an
